@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Since Then</title>
+<meta name="claude:search" content="A retroactive time tracker: tap what you have been doing since your last check-in. It has an editable timeline, goals and limits, statistics with a donut chart, and CSV and JSON export. Also called a time log or life tracker.">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#2b50e0">
+<style>
+:root{--bg:#eef1f4;--card:#fff;--ink:#14213d;--mute:#5b6680;--line:#d5dbe5;--acc:#2b50e0;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#101828;--card:#1a2438;--ink:#e8edf7;--mute:#9aa6bf;--line:#2e3a52;--acc:#7d97ff;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#101828;--card:#1a2438;--ink:#e8edf7;--mute:#9aa6bf;--line:#2e3a52;--acc:#7d97ff;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:20px 16px 100px}
+h1{font-size:64px;line-height:1;margin:8px 0;letter-spacing:-.03em}h2{font-size:22px;margin:0 0 12px}
+p{margin:4px 0}.m{color:var(--mute);font-size:13px}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px;max-width:100%}
+button{cursor:pointer}:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.on{background:var(--acc);border-color:var(--acc);color:var(--bg)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.grow{flex:1;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{aspect-ratio:1;border:0;font-size:13px;overflow:hidden}.tile b{display:block;font-size:28px}
+.tile.sel{outline:4px solid var(--ink)}
+.tape{position:relative;height:36px;border-radius:8px;overflow:hidden;background:var(--line);margin:14px 0 4px}
+.tape i{position:absolute;top:0;bottom:0}
+.hatch{background:repeating-linear-gradient(45deg,var(--acc) 0 3px,transparent 3px 7px)}
+.item{display:flex;gap:10px;align-items:center;width:100%;text-align:left;margin:6px 0;border-left:6px solid var(--c,var(--line))}
+.gap{border-style:dashed;background:none;color:var(--mute)}
+.bar{height:6px;background:var(--line);border-radius:3px;margin-top:5px}.bar i{display:block;height:100%;border-radius:3px}
+.donut{width:210px;height:210px;border-radius:50%;margin:16px auto;display:grid;place-items:center}
+.donut div{width:140px;height:140px;border-radius:50%;background:var(--bg);display:grid;place-content:center;text-align:center}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;background:var(--card);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px))}
+nav button{flex:1;max-width:96px;border:0;background:none;font-size:12px;padding:6px 0}nav .on{color:var(--acc);font-weight:700}
+#toast{position:fixed;bottom:calc(76px + env(safe-area-inset-bottom,0px));left:16px;right:16px;max-width:420px;margin:auto;background:var(--ink);color:var(--bg);border-radius:12px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center}
+#toast[hidden]{display:none}
+dialog{border:0;border-radius:16px;background:var(--bg);color:var(--ink);width:min(92vw,420px)}dialog::backdrop{background:#0008}
+label{display:block;margin:8px 0}label>input:not([type=checkbox]),label>select{display:block;width:100%}
+</style></head><body>
+<main id="v"></main><nav id="n"></nav><div id="toast" hidden></div><dialog id="d"></dialog>
+<script>
+const $=s=>document.querySelector(s),uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7),KEY='sincethen';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const CATS=[['Productive','#2457c5'],['Rest','#5b4b9e'],['Health','#14756a'],['People','#a23b72'],['Neutral','#5d6778'],['Wasted','#b3362b']];
+const A=(name,icon,cat)=>({id:name,name,icon,cat,color:CATS.find(c=>c[0]==cat)[1],grid:true});
+let S={born:Date.now(),cur:Date.now(),on:true,entries:[],goals:[],acts:[A('Work','💼','Productive'),A('Study','📚','Productive'),A('Sleep','🌙','Rest'),A('Exercise','🏃','Health'),A('Food','🍲','Health'),A('Family','🏡','People'),A('Commute','🚌','Neutral'),A('Chores','🧺','Neutral'),A('Scrolling','📱','Wasted')]};
+let blocked=false;
+try{const r=localStorage.getItem(KEY);if(r)S=JSON.parse(r)}catch(e){blocked=true}
+let tab='track',split=false,sel=[],day=Date.now(),per='week',anchor=Date.now(),byCat=false,pick=null,undo,timer;
+navigator.storage?.persist?.();
+if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+function save(){try{if(blocked)throw 0;localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Couldn’t save on this device. Back up in Settings.')}}
+function toast(msg,back){const t=$('#toast');undo=back;t.innerHTML=`<span>${esc(msg)}</span>${back?'<button data-do="undo">Undo</button>':''}`;t.hidden=false;clearTimeout(timer);timer=setTimeout(()=>t.hidden=true,5000)}
+function change(msg,fn){const b=JSON.stringify(S);fn();render();toast(msg,b);save()}
+const act=id=>S.acts.find(a=>a.id==id)||{name:'Deleted',icon:'❔',color:'#5d6778',cat:'Neutral'};
+const dur=ms=>{const m=Math.floor(Math.max(0,ms)/60000);return m<60?m+' min':Math.floor(m/60)+' h '+m%60+' min'};
+const clock=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+const date=t=>new Date(t).toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'});
+function range(p,t,n=0){const a=new Date(t);a.setHours(0,0,0,0);
+if(p=='week')a.setDate(a.getDate()-(a.getDay()+6)%7);if(p=='month')a.setDate(1);if(p=='year')a.setMonth(0,1);
+const f={day:['Date',1],week:['Date',7],month:['Month',1],year:['FullYear',1]}[p];
+a['set'+f[0]](a['get'+f[0]]()+n*f[1]);const b=new Date(a);b['set'+f[0]](b['get'+f[0]]()+f[1]);return[+a,+b]}
+const over=(e,a,b)=>Math.max(0,Math.min(e.end,b)-Math.max(e.start,a));
+const total=(a,b,test)=>S.entries.reduce((s,e)=>s+(test(e)?over(e,a,b):0),0);
+const opts=(v,list)=>list.map(([k,l])=>`<option value="${esc(k)}"${k==v?' selected':''}>${esc(l)}</option>`).join('');
+const btn=(d,label,v='',cls='')=>`<button class="${cls}" data-do="${d}" data-v="${esc(v)}">${label}</button>`;
+function tape(){const[a,b]=range('day',Date.now()),p=t=>(Math.max(a,Math.min(b,t))-a)/(b-a)*100;
+const seg=(s,e,style,c='')=>e>a&&s<b?`<i class="${c}" style="left:${p(s)}%;width:${p(e)-p(s)}%;${style}"></i>`:'';
+return`<div class="tape" role="img" aria-label="Today so far">${S.entries.map(e=>seg(e.start,e.end,'background:'+esc(act(e.act).color))).join('')}${S.on?seg(S.cur,Date.now(),'','hatch'):''}</div><div class="row m"><span class="grow">00:00</span><span class="grow">12:00</span>24:00</div>`}
+const views={
+track(){if(!S.on)return`<h2>Tracking is paused</h2><p class="m">Time while paused isn’t logged.</p><div class="row">${btn('power','Resume tracking','','on')}</div>`;
+return`<p class="m">Since ${date(S.cur)}, ${clock(S.cur)}</p><h1 id="el">${dur(Date.now()-S.cur)}</h1><h2>What have you been doing?</h2><div class="grid">${S.acts.filter(a=>a.grid).map(a=>`<button class="tile${sel.includes(a.id)?' sel':''}" style="background:${esc(a.color)};color:#fff" data-do="tile" data-v="${esc(a.id)}"><b>${esc(a.icon)}</b>${esc(a.name)}</button>`).join('')}${btn('actform','<b>＋</b>New activity','','tile')}</div><div class="row">${btn('split',split?'Cancel split':'Split time','',split?'on':'')}${split&&sel.length>1?btn('dosplit','Split equally between '+sel.length,'','on'):''}${btn('entry','Add past time')}</div>${tape()}`},
+timeline(){const[a,b]=range('day',day),end=Math.min(b,Date.now());let at=Math.max(a,Math.min(S.born,...S.entries.map(e=>e.start))),h='';
+const gap=(s,e)=>e-s>=60000?btn('gap',`Unlogged ${clock(s)} – ${clock(e)} (${dur(e-s)})`,s+','+e,'item gap'):'';
+for(const e of S.entries.filter(e=>over(e,a,b)).sort((x,y)=>x.start-y.start)){const x=act(e.act);h+=gap(at,e.start)+`<button class="item" style="--c:${esc(x.color)}" data-do="entry" data-v="${esc(e.id)}"><span>${esc(x.icon)}</span><span class="grow">${esc(x.name)}<br><span class="m">${clock(e.start)} – ${clock(e.end)}, ${esc(x.cat)}${e.note?'. '+esc(e.note):''}</span></span>${dur(e.end-e.start)}</button>`;at=Math.max(at,e.end)}
+h+=gap(at,end);return`<div class="row">${btn('day','‹',-1)}<h2 class="grow" style="text-align:center;margin:0">${date(day)}</h2>${btn('day','›',1)}</div><input type="date" id="jd" aria-label="Jump to date">${h||'<p class="m">Nothing logged on this day.</p>'}<div class="row">${btn('entry','Add past time')}</div>`},
+goals(){return`<h2>Goals and limits</h2>${S.goals.map(g=>{const[a,b]=range(g.per,Date.now()),min=g.kind=='min',t=g.min*60000,got=total(a,b,e=>g.type=='act'?e.act==g.target:act(e.act).cat==g.target),c=min?'#1f8a54':'#c53d2f';
+return`<div class="item" style="--c:${c};display:block;background:var(--card);border-radius:10px;border-left:6px solid ${c};padding:12px"><b>${esc(g.type=='act'?act(g.target).name:g.target)}</b><p class="m">${min?'At least':'At most'} ${g.min/60} h per ${g.per}</p><div class="bar"><i style="width:${Math.min(100,got/t*100)}%;background:${c}"></i></div><p>${min?(got>=t?'Goal reached':dur(t-got)+' to go'):(got>t?'Over the limit by '+dur(got-t):dur(t-got)+' left')}</p>${btn('delgoal','Delete',g.id)}</div>`}).join('')||'<p class="m">Set a minimum for what you want more of, or a cap for what you want less of.</p>'}<div class="row">${btn('goalform','Add goal or limit','','on')}</div>`},
+stats(){const[a,b]=range(per,anchor),[pa,pb]=range(per,anchor,-1),key=e=>byCat?act(e.act).cat:e.act;
+const rows=[...new Set(S.entries.filter(e=>over(e,a,b)).map(key))].map(k=>{const x=byCat?{name:k,color:(CATS.find(c=>c[0]==k)||CATS[4])[1],icon:''}:act(k);return{k,x,ms:total(a,b,e=>key(e)==k),was:total(pa,pb,e=>key(e)==k)}}).sort((x,y)=>y.ms-x.ms);
+const sum=rows.reduce((s,r)=>s+r.ms,0),top=rows.find(r=>r.k==pick)||rows[0];let at=0;
+const cone=rows.map(r=>`${esc(r.x.color)} ${at}% ${at+=r.ms/sum*100}%`).join();
+const detail=r=>{const v=[];for(let n=0,d;(d=range('day',a,n))[0]<Math.min(b,Date.now());n++){const ms=total(...d,e=>key(e)==r.k);if(total(...d,()=>true))v.push([ms,d[0]])}v.sort((x,y)=>y[0]-x[0]);const z=v[v.length-1];
+return`<p class="m">Average ${dur(r.ms/(v.length||1))} per logged day. Most: ${date(v[0][1])}, ${dur(v[0][0])}. Least: ${date(z[1])}, ${dur(z[0])}. ${r.was?(r.ms>=r.was?'+':'')+Math.round((r.ms/r.was-1)*100)+'% vs. previous '+per:'None in the previous '+per}.</p>`};
+return`<div class="row">${['day','week','month','year'].map(p=>btn('per',p[0].toUpperCase()+p.slice(1),p,p==per?'on':'')).join('')}</div><div class="row">${btn('shift','‹',-1)}<span class="grow" style="text-align:center">${date(a)}${per=='day'?'':' – '+date(b-1)}${per=='year'?' '+new Date(a).getFullYear():''}</span>${btn('shift','›',1)}</div><input type="date" id="ja" aria-label="Jump to date"><div class="row">${btn('bycat','Activities',0,byCat?'':'on')}${btn('bycat','Categories',1,byCat?'on':'')}</div>${sum?`<div class="donut" style="background:conic-gradient(${cone})"><div><b>${esc(top.x.name)}</b>${Math.round(top.ms/sum*100)}%<br>${dur(top.ms)}</div></div>`:'<p>Nothing logged in this period yet.</p>'}${rows.map(r=>`<button class="item" style="--c:${esc(r.x.color)}" data-do="pick" data-v="${esc(r.k)}"><span class="grow">${esc(r.x.icon)} ${esc(r.x.name)}<div class="bar"><i style="width:${r.ms/sum*100}%;background:${esc(r.x.color)}"></i></div></span><span>${Math.round(r.ms/sum*100)}%<br>${dur(r.ms)}</span></button>${r.k==pick?detail(r):''}`).join('')}`},
+settings(){return`<h2>Settings</h2><div class="row">${btn('power',S.on?'Pause tracking':'Resume tracking')}</div><h2>Activities</h2>${S.acts.map(a=>`<button class="item" style="--c:${esc(a.color)}" data-do="actform" data-v="${esc(a.id)}">${esc(a.icon)} <span class="grow">${esc(a.name)}</span><span class="m">${esc(a.cat)}${a.grid?'':', hidden'}</span></button>`).join('')}<div class="row">${btn('actform','New activity')}</div><h2>Your data</h2><p class="m">It stays in this browser. Back it up now and then.</p><div class="row">${btn('csv','Export CSV')}${btn('json','Back up JSON')}</div><label>Restore from a backup<input type="file" id="imp" accept=".json"></label>`}};
+function render(){$('#v').innerHTML=views[tab]();$('#n').innerHTML=[['timeline','☰','Timeline'],['goals','◎','Goals'],['track','⏱','Track'],['stats','◔','Stats'],['settings','⚙','Settings']].map(([k,i,l])=>btn('tab',i+'<br>'+l,k,k==tab?'on':'').replace('class="on"','class="on" aria-current="page"')).join('')}
+function log(ids){const s=S.cur,e=Date.now(),step=(e-s)/ids.length,g=ids.length>1?uid():'';
+if(e-s<60000)return toast('Less than a minute since your last check-in.');
+change('Logged '+dur(e-s),()=>{ids.forEach((id,i)=>S.entries.push({id:uid(),act:id,start:s+step*i,end:i==ids.length-1?e:s+step*(i+1),group:g,note:''}));S.cur=e;split=false;sel=[]})}
+let onSave;
+function form(html,fn,del){const d=$('#d');onSave=fn;d.innerHTML=`<form method="dialog">${html}<div class="row"><button class="on" value="ok">Save</button><button value="no" formnovalidate>Cancel</button>${del?'<button value="del" formnovalidate>Delete</button>':''}</div></form>`;d.returnValue='';d.onclose=()=>{const f=d.querySelector('form'),v=d.returnValue;if(v=='ok')onSave(Object.fromEntries(new FormData(f)));if(v=='del')del()};d.showModal()}
+const local=t=>new Date(t-new Date(t).getTimezoneOffset()*60000).toISOString().slice(0,16);
+function entry(id,s,e){const o=S.entries.find(x=>x.id==id),n=o||{act:S.acts[0].id,start:s||Date.now()-3600000,end:e||Date.now(),note:''};
+form(`<h2>${o?'Edit entry':'Add past time'}</h2><label>Activity<select name="act">${opts(n.act,S.acts.map(a=>[a.id,a.name]))}</select></label><label>Start<input type="datetime-local" name="s" value="${local(n.start)}" required></label><label>End<input type="datetime-local" name="e" value="${local(n.end)}" required></label><label>Note<input name="note" value="${esc(n.note)}"></label>`,f=>{
+const a=f.s==local(n.start)?n.start:+new Date(f.s),b=f.e==local(n.end)?n.end:+new Date(f.e);
+if(!(b>a)||b>Date.now()+60000)return toast('End must be after start and not in the future.');
+change('Saved',()=>{const out=[];for(const x of S.entries){if(o&&x.id==o.id)continue;if(!over(x,a,b)){out.push(x);continue}if(x.start<a)out.push({...x,end:a});if(x.end>b)out.push({...x,id:uid(),start:b})}
+out.push({id:o?o.id:uid(),act:f.act,start:a,end:b,group:o?.group||'',note:f.note});S.entries=out;S.cur=Math.max(S.cur,Math.min(b,Date.now()))})},o&&(()=>change('Entry deleted',()=>S.entries=S.entries.filter(x=>x!==o))))}
+function actForm(id){const o=S.acts.find(a=>a.id==id),n=o||{name:'',icon:'⭐',cat:'Neutral',color:'#5d6778',grid:true};
+form(`<h2>${o?'Edit':'New'} activity</h2><label>Name<input name="name" value="${esc(n.name)}" required maxlength="30"></label><label>Icon (any emoji)<input name="icon" value="${esc(n.icon)}" maxlength="8"></label><label>Category<select name="cat">${opts(n.cat,CATS.map(c=>[c[0],c[0]]))}</select></label><label>Color (keep it dark for white text)<input type="color" name="color" value="${esc(n.color)}"></label><label><input type="checkbox" name="grid"${n.grid?' checked':''}> Show on the Track screen</label>`,f=>change('Activity saved',()=>{const v={...f,grid:!!f.grid};o?Object.assign(o,v):S.acts.push({id:uid(),...v})}))}
+function goalForm(){form(`<h2>New goal or limit</h2><label>For<select name="t">${opts('',[...S.acts.map(a=>['act|'+a.id,a.name]),...CATS.map(c=>['cat|'+c[0],c[0]+' (category)'])])}</select></label><label>Type<select name="kind">${opts('',[['min','At least (goal)'],['max','At most (limit)']])}</select></label><label>Hours<input type="number" name="h" min="0.25" step="0.25" value="3" required></label><label>Per<select name="per">${opts('week',[['day','Day'],['week','Week'],['month','Month']])}</select></label>`,f=>change('Added',()=>{const i=f.t.indexOf('|');S.goals.push({id:uid(),type:f.t.slice(0,i),target:f.t.slice(i+1),kind:f.kind,per:f.per,min:f.h*60})}))}
+function give(filename,data){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
+const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
+document.onclick=ev=>{const t=ev.target.closest('[data-do]');if(!t)return;const v=t.dataset.v,k=t.dataset.do;
+if(k=='tab'){tab=v;split=false;sel=[]}
+else if(k=='tile'){if(!split)return log([v]);sel=sel.includes(v)?sel.filter(x=>x!=v):[...sel,v]}
+else if(k=='split'){split=!split;sel=[]}
+else if(k=='dosplit')return log(sel);
+else if(k=='undo'){S=JSON.parse(undo);$('#toast').hidden=true;save()}
+else if(k=='power')return change(S.on?'Tracking paused':'Tracking resumed',()=>{S.on=!S.on;if(S.on)S.cur=Date.now()});
+else if(k=='entry')return entry(v);
+else if(k=='gap')return entry('',...v.split(',').map(Number));
+else if(k=='actform')return actForm(v);
+else if(k=='goalform')return goalForm();
+else if(k=='delgoal')return change('Goal deleted',()=>S.goals=S.goals.filter(g=>g.id!=v));
+else if(k=='day')day=range('day',day,+v)[0];
+else if(k=='per')per=v;
+else if(k=='shift')anchor=range(per,anchor,+v)[0];
+else if(k=='bycat'){byCat=!!+v;pick=null}
+else if(k=='pick')pick=pick==v?null:v;
+else if(k=='json')return give('since-then-backup.json',JSON.stringify(S));
+else if(k=='csv')return give('since-then.csv',['entry_id,start_iso,end_iso,duration_min,tz_offset_min,activity,category,split_group_id,note',...S.entries.map(e=>[e.id,new Date(e.start).toISOString(),new Date(e.end).toISOString(),Math.round((e.end-e.start)/60000),-new Date(e.start).getTimezoneOffset(),q(act(e.act).name),q(act(e.act).cat),e.group,q(e.note)].join())].join('\n'));
+render()};
+document.onchange=async ev=>{const t=ev.target;if((t.id=='jd'||t.id=='ja')&&t.value){const x=+new Date(t.value+'T12:00');t.id=='jd'?day=x:anchor=x;render()}
+if(t.id=='imp'&&t.files[0]){try{const x=JSON.parse(await t.files[0].text());if(![x.entries,x.acts,x.goals].every(Array.isArray)||!x.acts.length||!x.entries.every(e=>e.end>e.start))throw 0;blocked=false;change('Backup restored',()=>S=x)}catch(e){toast('That file isn’t a Since Then backup.')}}};
+setInterval(()=>{const el=$('#el');if(el)el.textContent=dur(Date.now()-S.cur)},15000);
+document.onvisibilitychange=()=>{if(!document.hidden&&!$('#d').open)render()};
+render();
+</script></body></html>
